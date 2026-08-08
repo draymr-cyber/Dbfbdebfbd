@@ -1,0 +1,118 @@
+name: Issue Triage
+
+on:
+  issues:
+    types: [opened, reopened]
+
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Add triage label
+        uses: actions/github-script@v7
+        with:
+          script: |
+            github.rest.issues.addLabels({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              labels: ['triage']
+            })
+
+      - name: Add clarification template comment
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const body = `
+## Thank you for opening an issue! 👋
+
+To help us triage this faster, please provide:
+
+- **Environment:** OS, Node version, etc.
+- **Steps to reproduce:** Clear steps or minimal reproduction
+- **Expected behavior:** What should happen?
+- **Actual behavior:** What's happening instead?
+- **Screenshots:** If applicable
+
+Have you checked for duplicate issues? Search [here](../../issues).
+
+Thanks! 🙏
+            `;
+
+            github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: body
+            })
+
+  check-duplicates:
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      contents: read
+
+    steps:
+      - name: Check for potential duplicates
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const issues = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              per_page: 100
+            });
+
+            const currentIssue = context.payload.issue;
+            const currentTitle = currentIssue.title.toLowerCase();
+            const currentBody = currentIssue.body?.toLowerCase() || '';
+
+            let potentialDuplicates = [];
+
+            for (const issue of issues.data) {
+              if (issue.number === currentIssue.number) continue;
+              
+              const issueTitle = issue.title.toLowerCase();
+              const issueBody = issue.body?.toLowerCase() || '';
+              
+              // Simple similarity check
+              const titleSimilarity = issueTitle.includes(currentTitle.substring(0, 10)) ||
+                                     currentTitle.includes(issueTitle.substring(0, 10));
+              
+              if (titleSimilarity) {
+                potentialDuplicates.push({
+                  number: issue.number,
+                  title: issue.title,
+                  url: issue.html_url
+                });
+              }
+            }
+
+            if (potentialDuplicates.length > 0) {
+              let duplicateComment = '## Potential Duplicates 🔍\n\nThis issue might be related to:\n\n';
+              duplicateComment += potentialDuplicates
+                .map(dup => `- #${dup.number}: [${dup.title}](${dup.url})`)
+                .join('\n');
+
+              github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body: duplicateComment
+              });
+
+              github.rest.issues.addLabels({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                labels: ['needs-review']
+              });
+            }
